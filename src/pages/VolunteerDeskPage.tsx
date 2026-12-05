@@ -78,6 +78,7 @@ export default function VolunteerDeskPage() {
   >({});
 
   const requestCounterRef = useRef(0);
+  const debounceTimerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const togglePasscodeVisibility = (bookingId: string) => {
@@ -127,8 +128,13 @@ export default function VolunteerDeskPage() {
     }
   };
 
-  // Auto-search once user enters 10 digits, or debounce after 5+ digits
+  // Auto-search with a 1s debounce once 5+ digits are entered
   useEffect(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
     if (mobileInput.length === 0) {
       requestCounterRef.current++;
       setBookings([]);
@@ -139,21 +145,27 @@ export default function VolunteerDeskPage() {
       return;
     }
 
-    if (mobileInput.length === 10) {
-      runSearch(mobileInput);
-      return;
+    if (mobileInput.length >= 5) {
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        runSearch(mobileInput);
+      }, 1000);
     }
 
-    if (mobileInput.length >= 5) {
-      const timer = setTimeout(() => {
-        runSearch(mobileInput);
-      }, 450);
-      return () => clearTimeout(timer);
-    }
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
   }, [mobileInput]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     if (!mobileInput.trim()) {
       toast.error("Please enter a mobile number");
       inputRef.current?.focus();
