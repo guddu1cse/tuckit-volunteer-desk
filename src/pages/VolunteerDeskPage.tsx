@@ -3,6 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   LockOpen,
   LogOut,
@@ -70,9 +73,19 @@ export default function VolunteerDeskPage() {
   const [recentlyOpenedIds, setRecentlyOpenedIds] = useState<
     Record<string, string>
   >({});
+  const [visiblePasscodeIds, setVisiblePasscodeIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const requestCounterRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const togglePasscodeVisibility = (bookingId: string) => {
+    setVisiblePasscodeIds((prev) => ({
+      ...prev,
+      [bookingId]: !prev[bookingId],
+    }));
+  };
 
   const canSearchBookings = hasPermission("PAGE:BOOKINGS");
   const canForceOpen = hasPermission("ACTION:LOCKER_FORCE_OPEN");
@@ -498,6 +511,49 @@ export default function VolunteerDeskPage() {
                             </>
                           )}
                         </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 min-w-0 sm:col-span-2 pt-1.5 mt-0.5 border-t border-slate-200/70">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <KeyRound className="h-4 w-4 text-slate-400 shrink-0" />
+                          <span className="text-xs font-medium text-slate-500">
+                            Passcode:
+                          </span>
+                          <span className="font-mono text-sm font-bold tracking-widest text-slate-800">
+                            {booking.passcode
+                              ? visiblePasscodeIds[booking.bookingId]
+                                ? booking.passcode
+                                : "•".repeat(Math.max(4, booking.passcode.length))
+                              : "—"}
+                          </span>
+                        </div>
+
+                        {booking.passcode && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              togglePasscodeVisibility(booking.bookingId)
+                            }
+                            aria-label={
+                              visiblePasscodeIds[booking.bookingId]
+                                ? "Hide passcode"
+                                : "Show passcode"
+                            }
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 active:bg-slate-200 text-slate-600 inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition"
+                          >
+                            {visiblePasscodeIds[booking.bookingId] ? (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span>Hide</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>Show</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
 
