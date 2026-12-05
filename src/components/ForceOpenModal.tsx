@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
-import { Loader2, LockOpen, MapPin, Phone, User, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  AlertCircle,
+  KeyRound,
+  Loader2,
+  LockOpen,
+  MapPin,
+  Phone,
+  User,
+  X,
+} from "lucide-react";
 import type { ActiveBooking } from "@/types";
 
 interface ForceOpenModalProps {
@@ -21,17 +30,45 @@ export default function ForceOpenModal({
   onClose,
   onConfirm,
 }: ForceOpenModalProps) {
+  const [passcode, setPasscode] = useState("");
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [remark, setRemark] = useState("");
+  const passcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (booking) {
+      setPasscode("");
+      setPasscodeError(null);
       setRemark("");
+      const timer = window.setTimeout(() => {
+        passcodeInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
     }
   }, [booking]);
 
   if (!booking) return null;
 
-  const handleConfirm = async () => {
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+
+    const expectedPasscode = booking.passcode ? String(booking.passcode).trim() : "";
+    if (!expectedPasscode) {
+      setPasscodeError(
+        "Passcode is unavailable for this booking. Please contact support.",
+      );
+      return;
+    }
+
+    const enteredPasscode = passcode.trim();
+    if (!enteredPasscode || enteredPasscode !== expectedPasscode) {
+      setPasscodeError("Please enter the correct passcode");
+      passcodeInputRef.current?.focus();
+      return;
+    }
+
+    setPasscodeError(null);
     const finalRemark = remark.trim() || "Volunteer force open";
     await onConfirm(booking, finalRemark);
   };
@@ -60,7 +97,7 @@ export default function ForceOpenModal({
                 Force Open Locker {booking.lockerName}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5 truncate">
-                This action is logged and opens the locker immediately
+                Verify visitor passcode before opening locker
               </p>
             </div>
           </div>
@@ -75,7 +112,7 @@ export default function ForceOpenModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium truncate">
@@ -96,6 +133,46 @@ export default function ForceOpenModal({
                   : ""}
               </span>
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="visitor-passcode"
+              className="block text-sm font-bold text-slate-800"
+            >
+              Enter the visitor passcode
+            </label>
+            <div className="relative">
+              <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+              <input
+                ref={passcodeInputRef}
+                id="visitor-passcode"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="off"
+                value={passcode}
+                onChange={(e) => {
+                  setPasscode(e.target.value);
+                  if (passcodeError) setPasscodeError(null);
+                }}
+                disabled={loading}
+                placeholder="Enter visitor passcode"
+                className={`w-full h-12 pl-10 pr-4 rounded-xl border bg-slate-50/70 text-slate-900 font-mono font-bold tracking-widest placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 transition ${
+                  passcodeError
+                    ? "border-red-400 focus:border-red-500 focus:ring-red-500/20"
+                    : "border-slate-300 focus:border-orange-500 focus:ring-orange-500/20"
+                }`}
+              />
+            </div>
+            {passcodeError && (
+              <p
+                role="alert"
+                className="text-xs font-semibold text-red-600 flex items-center gap-1.5 pt-0.5"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{passcodeError}</span>
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -146,8 +223,7 @@ export default function ForceOpenModal({
               Cancel
             </button>
             <button
-              type="button"
-              onClick={handleConfirm}
+              type="submit"
               disabled={loading}
               className="h-12 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 transition"
             >
@@ -159,12 +235,12 @@ export default function ForceOpenModal({
               ) : (
                 <>
                   <LockOpen className="h-4 w-4" />
-                  Open Locker
+                  Submit
                 </>
               )}
             </button>
           </div>
-        </div>
+        </form>
       </div>
     </div>
   );
