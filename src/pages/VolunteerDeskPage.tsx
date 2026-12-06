@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
+  Banknote,
   CheckCircle2,
   Clock,
+  IndianRupee,
   Loader2,
   LockOpen,
   LogOut,
   MapPin,
+  PackageCheck,
   Phone,
   RefreshCw,
   Search,
@@ -15,14 +18,20 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import tLogo from "@/assets/tuckit-t-logo.svg";
-import ForceOpenModal from "@/components/ForceOpenModal";
+import ActionPasscodeModal, {
+  type VolunteerActionType,
+} from "@/components/ActionPasscodeModal";
+import RetrievePaymentModal from "@/components/RetrievePaymentModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/services/api";
 import {
+  confirmManualPayment,
   forceOpenLocker,
+  initiateRetrieveCollection,
+  manualOverrideRetrieve,
   searchActiveBookingsByMobile,
 } from "@/services/bookings";
-import type { ActiveBooking } from "@/types";
+import type { ActiveBooking, InitiateCollectionResponse } from "@/types";
 import { formatISTDateTime, formatMinutes } from "@/utils/dateUtils";
 
 function getStatusBadge(booking: ActiveBooking) {
@@ -63,11 +72,18 @@ export default function VolunteerDeskPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const [loggingOut, setLoggingOut] = useState(false);
-  const [selectedBooking, setSelectedBooking] = useState<ActiveBooking | null>(
-    null,
-  );
-  const [openingLocker, setOpeningLocker] = useState(false);
-  const [recentlyOpenedIds, setRecentlyOpenedIds] = useState<
+  const [actionModal, setActionModal] = useState<{
+    booking: ActiveBooking;
+    type: VolunteerActionType;
+  } | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  const [retrievePaymentModal, setRetrievePaymentModal] = useState<{
+    booking: ActiveBooking;
+    paymentData: InitiateCollectionResponse;
+  } | null>(null);
+
+  const [recentActionMessages, setRecentActionMessages] = useState<
     Record<string, string>
   >({});
 
@@ -77,6 +93,7 @@ export default function VolunteerDeskPage() {
 
   const canSearchBookings = hasPermission("PAGE:BOOKINGS");
   const canForceOpen = hasPermission("ACTION:LOCKER_FORCE_OPEN");
+  const canConfirmPayment = hasPermission("ACTION:PAYMENT_CONFIRM");
 
   const runSearch = async (digits: string) => {
     const clean = digits.replace(/\D/g, "").slice(0, 10);
@@ -170,39 +187,115 @@ export default function VolunteerDeskPage() {
     inputRef.current?.focus();
   };
 
-  const handleConfirmForceOpen = async (
+  const handleConfirmAction = async (
     booking: ActiveBooking,
+    actionType: VolunteerActionType,
     remark: string,
   ) => {
-    setOpeningLocker(true);
+    setActionLoading(true);
     try {
-      const res = await forceOpenLocker({
-        terminalId: booking.terminalId,
-        lockerId: booking.lockerId,
-        remark,
-      });
+      if (actionType === "FORCE_OPEN") {
+        const res = await forceOpenLocker({
+          terminalId: booking.terminalId,
+          lockerId: booking.lockerId,
+          remark,
+        });
+        const msg =
+          res?.message || `Force open sent for locker ${booking.lockerName}`;
+        toast.success(msg);
+        setRecentActionMessages((prev) => ({
+          ...prev,
+          [booking.bookingId]: msg,
+        }));
+        setActionModal(null);
+        if (searchedMobile) runSearch(searchedMobile);
+        return;
+      }
 
-      const msg =
-        res?.message || `Force open sent for locker ${booking.lockerName}`;
-      toast.success(msg);
+      if (actionType === "RETRIEVE") {
+        const res = await initiateRetrieveCollection({
+          bookingId: booking.bookingId,
+          remark,
+        });
 
-      setRecentlyOpenedIds((prev) => ({
-        ...prev,
-        [booking.bookingId]: msg,
-      }));
-      setSelectedBooking(null);
+        setActionModal(null);
 
-      if (searchedMobile) {
-        runSearch(searchedMobile);
+        if (res.lockerOpened || !res.requiresPayment) {
+          const msg =
+            res.message ||
+            `Locker ${booking.lockerName} unlocked for retrieval.`;
+          toast.success(msg);
+          setRecentActionMessages((prev) => ({
+            ...prev,
+            [booking.bookingId]: msg,
+          }));
+          if (searchedMobile) runSearch(searchedMobile);
+        } else {
+          toast.success("Payment QR generated & payment link sent via SMS.");
+          setRetrievePaymentModal({
+            booking,
+            paymentData: res,
+          });
+        }
+        return;
+      }
+
+      if (actionType === "MARK_PAID_AND_OPEN") {
+        // Step 1: Confirm payment via Admin Confirm Payment API
+        const payRes = await confirmManualPayment({
+          bookingId: booking.bookingId,
+          remark,
+        });
+
+        if (payRes.success === false) {
+          throw new Error(payRes.message || "Failed to confirm cash payment");
+        }
+
+        // Step 2: Trigger Manual Override (RETRIEVE)
+        try {
+          const overrideRes = await manualOverrideRetrieve({
+            terminalId: booking.terminalId,
+            lockerId: booking.lockerId,
+            bookingId: booking.bookingId,
+            mobileNumber: booking.userPhone,
+            remark,
+          });
+          const msg =
+            overrideRes?.message ||
+            `Cash payment confirmed & Locker ${booking.lockerName} opened for retrieval.`;
+          toast.success(msg);
+          setRecentActionMessages((prev) => ({
+            ...prev,
+            [booking.bookingId]: msg,
+          }));
+        } catch (overrideErr) {
+          const overrideMsg =
+            overrideErr instanceof ApiError
+              ? overrideErr.message
+              : "Manual override failed";
+          toast.error(
+            `Payment confirmed, but retrieve override failed: ${overrideMsg}`,
+          );
+          setRecentActionMessages((prev) => ({
+            ...prev,
+            [booking.bookingId]:
+              "Cash payment confirmed. Use Force Open if locker did not open.",
+          }));
+        }
+
+        setActionModal(null);
+        if (searchedMobile) runSearch(searchedMobile);
       }
     } catch (err) {
       const msg =
         err instanceof ApiError
           ? err.message
-          : "Failed to force open locker. Please try again.";
+          : err instanceof Error
+            ? err.message
+            : "Action failed. Please try again.";
       toast.error(msg);
     } finally {
-      setOpeningLocker(false);
+      setActionLoading(false);
     }
   };
 
@@ -215,6 +308,11 @@ export default function VolunteerDeskPage() {
       setLoggingOut(false);
     }
   };
+
+  const missingPermissions: string[] = [];
+  if (!canSearchBookings) missingPermissions.push("booking search");
+  if (!canForceOpen) missingPermissions.push("locker open/override");
+  if (!canConfirmPayment) missingPermissions.push("payment confirmation");
 
   return (
     <div className="min-h-[100dvh] bg-slate-50 flex flex-col">
@@ -260,16 +358,14 @@ export default function VolunteerDeskPage() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-5 pb-10 space-y-5 safe-bottom">
-        {(!canSearchBookings || !canForceOpen) && (
+        {missingPermissions.length > 0 && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3 text-amber-900">
             <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="text-sm">
               <p className="font-semibold">Limited Account Permissions</p>
               <p className="text-amber-800 mt-0.5">
-                Your admin account may not have{" "}
-                {!canSearchBookings ? "booking lookup" : ""}
-                {!canSearchBookings && !canForceOpen ? " or " : ""}
-                {!canForceOpen ? "force-open locker" : ""} permission enabled.
+                Your account may lack permission for{" "}
+                {missingPermissions.join(", ")}.
               </p>
             </div>
           </div>
@@ -304,7 +400,7 @@ export default function VolunteerDeskPage() {
                 onChange={(e) =>
                   setMobileInput(e.target.value.replace(/\D/g, "").slice(0, 10))
                 }
-                placeholder="Enter 10-digit mobile number"
+                placeholder="Enter mobile number (5+ digits)"
                 className="w-full h-12 py-3 pl-11 pr-11 rounded-xl border border-slate-300 bg-slate-50/60 text-slate-900 font-semibold tracking-wide tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:bg-white focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 transition"
               />
               {mobileInput && (
@@ -368,11 +464,8 @@ export default function VolunteerDeskPage() {
               Search by visitor mobile number
             </h2>
             <p className="text-sm text-slate-500 mt-1 max-w-xs mx-auto">
-              Active bookings for that number will appear here with a{" "}
-              <span className="font-semibold text-slate-700">
-                Force Open Locker
-              </span>{" "}
-              button.
+              Active bookings for that number will appear here with Retrieve,
+              Cash Payment, and Force Open options.
             </p>
           </div>
         )}
@@ -429,7 +522,11 @@ export default function VolunteerDeskPage() {
             <div className="space-y-3">
               {bookings.map((booking) => {
                 const badge = getStatusBadge(booking);
-                const openedMsg = recentlyOpenedIds[booking.bookingId];
+                const actionMsg = recentActionMessages[booking.bookingId];
+                const excessAmount = Number(booking.excessAmount || 0);
+                const pendingBalance = Number(booking.pendingBalance || 0);
+                const excessMins = Number(booking.excessHourInMins || 0);
+                const hasDues = pendingBalance > 0 || excessAmount > 0;
 
                 return (
                   <article
@@ -513,28 +610,92 @@ export default function VolunteerDeskPage() {
                       </div>
                     </div>
 
-                    {booking.pendingBalance > 0 && (
-                      <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800">
-                        Pending Balance: ₹{booking.pendingBalance}
+                    {/* Applicable Excess Amount & Pending Dues */}
+                    {hasDues ? (
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                            <IndianRupee className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                            <span>
+                              Applicable Excess
+                              {excessMins > 0
+                                ? ` (${formatMinutes(excessMins)})`
+                                : ""}
+                            </span>
+                          </span>
+                          <span className="text-sm font-bold text-amber-900 tabular-nums">
+                            ₹{excessAmount.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-amber-200/70">
+                          <span className="text-xs font-bold text-amber-950">
+                            Pending Balance (incl. GST)
+                          </span>
+                          <span className="text-base font-extrabold text-amber-950 tabular-nums">
+                            ₹{pendingBalance.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-slate-500">
+                          Applicable Excess Amount
+                        </span>
+                        <span className="font-bold text-emerald-700 tabular-nums">
+                          ₹0.00 (No Dues)
+                        </span>
                       </div>
                     )}
 
-                    {openedMsg && (
+                    {actionMsg && (
                       <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center gap-2">
                         <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                        <span>{openedMsg}</span>
+                        <span>{actionMsg}</span>
                       </div>
                     )}
 
-                    {/* Force Open Locker CTA */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedBooking(booking)}
-                      className="w-full h-12 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-bold text-base shadow-sm flex items-center justify-center gap-2 transition"
-                    >
-                      <LockOpen className="h-5 w-5" />
-                      Force Open Locker
-                    </button>
+                    {/* Action Buttons */}
+                    <div className="space-y-2.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActionModal({ booking, type: "RETRIEVE" })
+                        }
+                        className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-sm sm:text-base shadow-sm flex items-center justify-center gap-2 transition"
+                      >
+                        <PackageCheck className="h-5 w-5" />
+                        <span>Retrieve Booking</span>
+                      </button>
+
+                      {pendingBalance > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActionModal({
+                              booking,
+                              type: "MARK_PAID_AND_OPEN",
+                            })
+                          }
+                          className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-sm sm:text-base shadow-sm flex items-center justify-center gap-2 transition"
+                        >
+                          <Banknote className="h-5 w-5" />
+                          <span>
+                            Mark Paid (Cash ₹{pendingBalance.toFixed(2)}) & Open
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActionModal({ booking, type: "FORCE_OPEN" })
+                        }
+                        className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 transition"
+                      >
+                        <LockOpen className="h-4 w-4" />
+                        <span>Force Open Locker</span>
+                      </button>
+                    </div>
                   </article>
                 );
               })}
@@ -543,11 +704,30 @@ export default function VolunteerDeskPage() {
         )}
       </main>
 
-      <ForceOpenModal
-        booking={selectedBooking}
-        loading={openingLocker}
-        onClose={() => !openingLocker && setSelectedBooking(null)}
-        onConfirm={handleConfirmForceOpen}
+      <ActionPasscodeModal
+        booking={actionModal?.booking ?? null}
+        actionType={actionModal?.type ?? null}
+        loading={actionLoading}
+        onClose={() => !actionLoading && setActionModal(null)}
+        onConfirm={handleConfirmAction}
+      />
+
+      <RetrievePaymentModal
+        booking={retrievePaymentModal?.booking ?? null}
+        paymentData={retrievePaymentModal?.paymentData ?? null}
+        onClose={() => setRetrievePaymentModal(null)}
+        onPaymentCompleted={(msg) => {
+          if (retrievePaymentModal?.booking) {
+            const bId = retrievePaymentModal.booking.bookingId;
+            setRecentActionMessages((prev) => ({
+              ...prev,
+              [bId]: msg,
+            }));
+          }
+          if (searchedMobile) {
+            runSearch(searchedMobile);
+          }
+        }}
       />
     </div>
   );

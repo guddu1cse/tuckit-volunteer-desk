@@ -1,59 +1,131 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  Banknote,
   KeyRound,
   Loader2,
   LockOpen,
   MapPin,
+  PackageCheck,
   Phone,
   User,
   X,
 } from "lucide-react";
 import type { ActiveBooking } from "@/types";
 
-interface ForceOpenModalProps {
+export type VolunteerActionType =
+  | "RETRIEVE"
+  | "MARK_PAID_AND_OPEN"
+  | "FORCE_OPEN";
+
+interface ActionPasscodeModalProps {
   booking: ActiveBooking | null;
+  actionType: VolunteerActionType | null;
   loading: boolean;
   onClose: () => void;
-  onConfirm: (booking: ActiveBooking, remark: string) => Promise<void>;
+  onConfirm: (
+    booking: ActiveBooking,
+    actionType: VolunteerActionType,
+    remark: string,
+  ) => Promise<void>;
 }
 
-const QUICK_REMARKS = [
-  "Volunteer assistance",
-  "Customer PIN / QR issue",
-  "Emergency locker open",
-];
+const ACTION_CONFIG: Record<
+  VolunteerActionType,
+  {
+    titlePrefix: string;
+    subtitle: string;
+    quickRemarks: string[];
+    defaultRemark: string;
+    submitLabel: string;
+    loadingLabel: string;
+    buttonClass: string;
+    iconBgClass: string;
+  }
+> = {
+  RETRIEVE: {
+    titlePrefix: "Retrieve Booking",
+    subtitle: "Verify visitor passcode to initiate locker retrieval",
+    quickRemarks: [
+      "Volunteer retrieval",
+      "Customer pickup assistance",
+      "Generate QR / payment link",
+    ],
+    defaultRemark: "Volunteer retrieval",
+    submitLabel: "Verify & Retrieve",
+    loadingLabel: "Processing...",
+    buttonClass: "bg-blue-600 hover:bg-blue-700 active:bg-blue-800",
+    iconBgClass: "bg-blue-100 text-blue-600",
+  },
+  MARK_PAID_AND_OPEN: {
+    titlePrefix: "Mark Paid (Cash) & Open",
+    subtitle: "Confirms offline cash payment & triggers retrieve override",
+    quickRemarks: [
+      "Volunteer taken offline cash payment",
+      "Cash collected at desk",
+      "Offline UPI paid at desk",
+    ],
+    defaultRemark: "Volunteer taken offline cash payment",
+    submitLabel: "Confirm Cash & Open",
+    loadingLabel: "Confirming & Opening...",
+    buttonClass: "bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800",
+    iconBgClass: "bg-emerald-100 text-emerald-600",
+  },
+  FORCE_OPEN: {
+    titlePrefix: "Force Open Locker",
+    subtitle: "Verify visitor passcode before opening locker",
+    quickRemarks: [
+      "Volunteer assistance",
+      "Customer PIN / QR issue",
+      "Emergency locker open",
+    ],
+    defaultRemark: "Volunteer force open",
+    submitLabel: "Submit",
+    loadingLabel: "Opening...",
+    buttonClass: "bg-orange-500 hover:bg-orange-600 active:bg-orange-700",
+    iconBgClass: "bg-orange-100 text-orange-600",
+  },
+};
 
-export default function ForceOpenModal({
+export default function ActionPasscodeModal({
   booking,
+  actionType,
   loading,
   onClose,
   onConfirm,
-}: ForceOpenModalProps) {
+}: ActionPasscodeModalProps) {
   const [passcode, setPasscode] = useState("");
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [remark, setRemark] = useState("");
   const passcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (booking) {
+    if (booking && actionType) {
       setPasscode("");
       setPasscodeError(null);
-      setRemark("");
+      setRemark(
+        actionType === "MARK_PAID_AND_OPEN"
+          ? ACTION_CONFIG.MARK_PAID_AND_OPEN.defaultRemark
+          : "",
+      );
       const timer = window.setTimeout(() => {
         passcodeInputRef.current?.focus();
       }, 60);
       return () => window.clearTimeout(timer);
     }
-  }, [booking]);
+  }, [booking, actionType]);
 
-  if (!booking) return null;
+  if (!booking || !actionType) return null;
+
+  const config = ACTION_CONFIG[actionType];
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (loading) return;
 
-    const expectedPasscode = booking.passcode ? String(booking.passcode).trim() : "";
+    const expectedPasscode = booking.passcode
+      ? String(booking.passcode).trim()
+      : "";
     if (!expectedPasscode) {
       setPasscodeError(
         "Passcode is unavailable for this booking. Please contact support.",
@@ -69,8 +141,15 @@ export default function ForceOpenModal({
     }
 
     setPasscodeError(null);
-    const finalRemark = remark.trim() || "Volunteer force open";
-    await onConfirm(booking, finalRemark);
+    const finalRemark = remark.trim() || config.defaultRemark;
+    await onConfirm(booking, actionType, finalRemark);
+  };
+
+  const renderIcon = () => {
+    if (actionType === "RETRIEVE") return <PackageCheck className="h-5 w-5" />;
+    if (actionType === "MARK_PAID_AND_OPEN")
+      return <Banknote className="h-5 w-5" />;
+    return <LockOpen className="h-5 w-5" />;
   };
 
   return (
@@ -78,41 +157,44 @@ export default function ForceOpenModal({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="force-open-title"
+      aria-labelledby="action-modal-title"
     >
       <div
-        className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom"
+        className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden safe-bottom max-h-[92dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-100">
+        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-11 w-11 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center shrink-0">
-              <LockOpen className="h-5 w-5" />
+            <div
+              className={`h-11 w-11 rounded-2xl flex items-center justify-center shrink-0 ${config.iconBgClass}`}
+            >
+              {renderIcon()}
             </div>
             <div className="min-w-0">
               <h2
-                id="force-open-title"
+                id="action-modal-title"
                 className="text-base font-bold text-slate-900 leading-tight"
               >
-                Force Open Locker {booking.lockerName}
+                {config.titlePrefix} • {booking.lockerName}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5 truncate">
-                Verify visitor passcode before opening locker
-              </p>
+              <p className="text-xs text-slate-500 mt-0.5">{config.subtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            aria-label="Close confirmation"
+            aria-label="Close modal"
             className="h-9 w-9 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40 shrink-0"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 space-y-4 overflow-y-auto"
+        >
           <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium truncate">
@@ -134,6 +216,28 @@ export default function ForceOpenModal({
               </span>
             </div>
           </div>
+
+          {actionType === "MARK_PAID_AND_OPEN" && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-emerald-800">
+                Cash Payment to Confirm
+              </span>
+              <span className="text-base font-extrabold text-emerald-900 tabular-nums">
+                ₹{(booking.pendingBalance || 0).toFixed(2)}
+              </span>
+            </div>
+          )}
+
+          {actionType === "RETRIEVE" && (booking.pendingBalance || 0) > 0 && (
+            <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-800 font-medium">
+              Pending balance:{" "}
+              <strong className="font-bold">
+                ₹{(booking.pendingBalance || 0).toFixed(2)}
+              </strong>{" "}
+              — a scannable payment QR & SMS link will be shown after
+              verification.
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label
@@ -177,13 +281,13 @@ export default function ForceOpenModal({
 
           <div className="space-y-2">
             <label
-              htmlFor="force-open-remark"
+              htmlFor="action-remark"
               className="block text-xs font-semibold uppercase tracking-wider text-slate-500"
             >
               Reason / Remark (Optional)
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_REMARKS.map((chip) => {
+              {config.quickRemarks.map((chip) => {
                 const selected = remark === chip;
                 return (
                   <button
@@ -203,12 +307,12 @@ export default function ForceOpenModal({
               })}
             </div>
             <input
-              id="force-open-remark"
+              id="action-remark"
               type="text"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
               disabled={loading}
-              placeholder="Defaults to 'Volunteer force open'"
+              placeholder={`Defaults to '${config.defaultRemark}'`}
               className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
             />
           </div>
@@ -225,17 +329,17 @@ export default function ForceOpenModal({
             <button
               type="submit"
               disabled={loading}
-              className="h-12 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 transition"
+              className={`h-12 rounded-xl text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 transition ${config.buttonClass}`}
             >
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Opening...
+                  <span>{config.loadingLabel}</span>
                 </>
               ) : (
                 <>
-                  <LockOpen className="h-4 w-4" />
-                  Submit
+                  {renderIcon()}
+                  <span>{config.submitLabel}</span>
                 </>
               )}
             </button>

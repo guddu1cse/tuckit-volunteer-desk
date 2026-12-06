@@ -38,6 +38,7 @@ export interface ActiveBooking {
 
   amount: number;
   excessAmount: number;
+  excessHourInMins?: number;
   balance: number;
   pendingBalance: number;
   amountWithGST: number;
@@ -64,5 +65,54 @@ export interface ForceOpenResponse {
   terminalId?: string;
   lockerId?: string;
   status?: string;
+  message: string;
+}
+
+export interface InitiateCollectionResponse {
+  bookingId: string;
+  paymentId?: string;
+  razorpayOrderId?: string;
+  paymentLink?: string;
+  qrCode?: string;
+  upiIntentUrl?: string;
+  pickupType?: "COLLECT" | "MODIFY";
+  tag?: string;
+  originalAmount: number;
+  discountAmount: number;
+  finalAmount: number;
+  discountType: string;
+  discountValue: number;
+  reusedExisting?: boolean;
+  requiresPayment: boolean;
+  lockerOpened: boolean;
+  message?: string;
+}
+
+export interface PollCollectionResponse {
+  bookingId: string;
+  paymentId?: string;
+  status: "PENDING" | "SUCCESS" | "FAILED";
+  isPaid: boolean;
+  lockerOpened: boolean;
+  pickupType?: "COLLECT" | "MODIFY";
+  tag?: string;
+  amountPaid?: number;
+  bookingStatus?: string;
+  message?: string;
+}
+
+export interface ConfirmPaymentResponse {
+  success?: boolean;
+  status?: string;
+  paymentId?: string;
+  amount?: number;
+  message?: string;
+}
+
+export interface ManualOverrideResponse {
+  success: boolean;
+  terminalId: string;
+  lockerId: string;
+  status: string;
   message: string;
 }
