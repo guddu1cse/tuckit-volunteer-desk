@@ -32,6 +32,7 @@ interface FetchOptions {
   skipUnauthorizedHandler?: boolean;
   bearerToken?: string;
   omitAdminToken?: boolean;
+  contentType?: "application/json" | "text/plain";
 }
 
 export async function apiRequest<T>({
@@ -41,10 +42,11 @@ export async function apiRequest<T>({
   skipUnauthorizedHandler = false,
   bearerToken,
   omitAdminToken = false,
+  contentType = "application/json",
 }: FetchOptions): Promise<T> {
   const session = getStoredSession();
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    "Content-Type": contentType,
     Accept: "application/json",
   };
 
@@ -55,11 +57,17 @@ export async function apiRequest<T>({
   }
 
   const url = path.startsWith("http") ? path : `${API_BASE_URL}${path}`;
+  const serializedBody =
+    body === undefined
+      ? undefined
+      : contentType === "text/plain"
+        ? String(body)
+        : JSON.stringify(body);
 
   const response = await fetch(url, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: serializedBody,
   });
 
   if (response.status === 401) {

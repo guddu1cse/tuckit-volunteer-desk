@@ -10,6 +10,105 @@ import type {
 import type { PosQrPayload } from "@/utils/posQr";
 import { ApiError, apiRequest } from "./api";
 
+const INTERNAL_SITE_CODE = "EOE2026";
+
+function sanitizeLockerNumberForQuery(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9 _-]/g, "");
+}
+
+/**
+ * Resolves an active booking by Locker Number (internally `locker_name`)
+ * scoped to the configured site across all its terminals, then fetches
+ * the full ActiveBooking payload via the standard search API.
+ */
+export async function searchActiveBookingByLockerNumber(
+  lockerNumber: string,
+): Promise<BookingsSearchResponse> {
+  const safeLockerName = sanitizeLockerNumberForQuery(lockerNumber);
+  if (!safeLockerName) {
+    return {
+      totalActiveBookings: 0,
+      bookings: [],
+      page: 0,
+      size: 50,
+      totalPages: 0,
+      totalElements: 0,
+    };
+  }
+
+  const sql = `
+    SELECT u.phone_number, b.id AS booking_id
+    FROM bookings b
+    INNER JOIN users u ON b.user_id = u.id
+    INNER JOIN lockers l ON b.locker_id = l.id
+    INNER JOIN terminals t ON l.terminal_id = t.id
+    INNER JOIN sites s ON t.site_id = s.id
+    WHERE b.status NOT IN ('CANCELLED', 'COMPLETED', 'EXPIRED', 'PENDING_COMPLETION')
+      AND LOWER(TRIM(l.locker_name)) = LOWER('${safeLockerName}')
+      AND UPPER(TRIM(s.site_code)) = '${INTERNAL_SITE_CODE}'
+    ORDER BY b.created_at DESC
+    LIMIT 1
+  `.trim();
+
+  const rows = await apiRequest<Array<Record<string, unknown>>>({
+    method: "POST",
+    path: "/api/v1/admin/super/query",
+    body: sql,
+    contentType: "text/plain",
+  });
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      totalActiveBookings: 0,
+      bookings: [],
+      page: 0,
+      size: 50,
+      totalPages: 0,
+      totalElements: 0,
+    };
+  }
+
+  const row = rows[0];
+  if (row?.status === "ERROR" && row?.message) {
+    throw new ApiError(String(row.message), 400, row);
+  }
+
+  const phoneKey = Object.keys(row).find(
+    (k) => k.toLowerCase() === "phone_number",
+  );
+  const bookingIdKey = Object.keys(row).find(
+    (k) => k.toLowerCase() === "booking_id",
+  );
+
+  const phoneNumber = phoneKey ? String(row[phoneKey] ?? "").trim() : "";
+  const bookingId = bookingIdKey ? String(row[bookingIdKey] ?? "").trim() : "";
+
+  if (!phoneNumber) {
+    return {
+      totalActiveBookings: 0,
+      bookings: [],
+      page: 0,
+      size: 50,
+      totalPages: 0,
+      totalElements: 0,
+    };
+  }
+
+  const searchRes = await searchActiveBookingsByMobile(phoneNumber);
+  const matched = (searchRes.bookings || []).filter((b) =>
+    bookingId
+      ? b.bookingId === bookingId
+      : (b.lockerName ?? "").trim().toLowerCase() === safeLockerName.toLowerCase(),
+  );
+
+  return {
+    ...searchRes,
+    bookings: matched,
+    totalActiveBookings: matched.length,
+    totalElements: matched.length,
+  };
+}
+
 /**
  * Fetches active bookings matching a visitor's mobile number.
  * Matches Tuckit Admin Dashboard's ACTIVE filter (`status=CONFIRMED`).

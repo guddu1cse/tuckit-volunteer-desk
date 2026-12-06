@@ -4,6 +4,7 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
+  Hash,
   IndianRupee,
   Loader2,
   LockOpen,
@@ -31,6 +32,7 @@ import {
   forceOpenLocker,
   initiateRetrieveCollection,
   manualOverrideRetrieve,
+  searchActiveBookingByLockerNumber,
   searchActiveBookingsByMobile,
 } from "@/services/bookings";
 import type { ActiveBooking, InitiateCollectionResponse } from "@/types";
@@ -67,7 +69,11 @@ export default function VolunteerDeskPage() {
   const { session, logout, hasPermission } = useAuth();
 
   const [mobileInput, setMobileInput] = useState("");
-  const [searchedMobile, setSearchedMobile] = useState("");
+  const [lockerInput, setLockerInput] = useState("");
+  const [lastQuery, setLastQuery] = useState<{
+    mode: "mobile" | "locker";
+    value: string;
+  } | null>(null);
   const [bookings, setBookings] = useState<ActiveBooking[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -93,18 +99,23 @@ export default function VolunteerDeskPage() {
 
   const requestCounterRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const lockerInputRef = useRef<HTMLInputElement>(null);
 
   const canSearchBookings = hasPermission("PAGE:BOOKINGS");
   const canForceOpen = hasPermission("ACTION:LOCKER_FORCE_OPEN");
   const canConfirmPayment = hasPermission("ACTION:PAYMENT_CONFIRM");
 
-  const runSearch = async (digits: string) => {
-    const clean = digits.replace(/\D/g, "").slice(0, 10);
+  const runSearch = async (mode: "mobile" | "locker", rawValue: string) => {
+    const clean =
+      mode === "mobile"
+        ? rawValue.replace(/\D/g, "").slice(0, 10)
+        : rawValue.trim().replace(/[^a-zA-Z0-9 _-]/g, "");
+
     if (!clean) {
       setBookings([]);
       setHasSearched(false);
-      setSearchedMobile("");
+      setLastQuery(null);
       setSearchError(null);
       return;
     }
@@ -112,10 +123,13 @@ export default function VolunteerDeskPage() {
     const requestId = ++requestCounterRef.current;
     setLoading(true);
     setSearchError(null);
-    setSearchedMobile(clean);
+    setLastQuery({ mode, value: clean });
 
     try {
-      const data = await searchActiveBookingsByMobile(clean);
+      const data =
+        mode === "mobile"
+          ? await searchActiveBookingsByMobile(clean)
+          : await searchActiveBookingByLockerNumber(clean);
       if (requestId !== requestCounterRef.current) return;
       setBookings(data.bookings || []);
       setHasSearched(true);
@@ -136,18 +150,26 @@ export default function VolunteerDeskPage() {
     }
   };
 
-  // Auto-search with a 1s debounce once 5+ digits are entered
+  const refreshLastSearch = () => {
+    if (lastQuery) {
+      void runSearch(lastQuery.mode, lastQuery.value);
+    }
+  };
+
+  // Auto-search with a 1s debounce (5+ digits for Mobile, 1+ chars for Locker Number)
   useEffect(() => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
 
-    if (mobileInput.length === 0) {
+    const trimmedLocker = lockerInput.trim();
+
+    if (mobileInput.length === 0 && trimmedLocker.length === 0) {
       requestCounterRef.current++;
       setBookings([]);
       setHasSearched(false);
-      setSearchedMobile("");
+      setLastQuery(null);
       setSearchError(null);
       setLoading(false);
       return;
@@ -156,7 +178,12 @@ export default function VolunteerDeskPage() {
     if (mobileInput.length >= 5) {
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
-        runSearch(mobileInput);
+        void runSearch("mobile", mobileInput);
+      }, 1000);
+    } else if (trimmedLocker.length >= 1) {
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void runSearch("locker", trimmedLocker);
       }, 1000);
     }
 
@@ -166,7 +193,7 @@ export default function VolunteerDeskPage() {
         debounceTimerRef.current = null;
       }
     };
-  }, [mobileInput]);
+  }, [mobileInput, lockerInput]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -174,21 +201,34 @@ export default function VolunteerDeskPage() {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    if (!mobileInput.trim()) {
-      toast.error("Please enter a mobile number");
-      inputRef.current?.focus();
+    if (mobileInput.trim()) {
+      void runSearch("mobile", mobileInput);
       return;
     }
-    runSearch(mobileInput);
+    if (lockerInput.trim()) {
+      void runSearch("locker", lockerInput);
+      return;
+    }
+    toast.error("Enter a mobile number or locker number");
+    mobileInputRef.current?.focus();
   };
 
-  const handleClear = () => {
+  const handleClearMobile = () => {
     setMobileInput("");
     setBookings([]);
     setHasSearched(false);
-    setSearchedMobile("");
+    setLastQuery(null);
     setSearchError(null);
-    inputRef.current?.focus();
+    mobileInputRef.current?.focus();
+  };
+
+  const handleClearLocker = () => {
+    setLockerInput("");
+    setBookings([]);
+    setHasSearched(false);
+    setLastQuery(null);
+    setSearchError(null);
+    lockerInputRef.current?.focus();
   };
 
   const handleConfirmAction = async (
@@ -212,7 +252,7 @@ export default function VolunteerDeskPage() {
           [booking.bookingId]: msg,
         }));
         setActionModal(null);
-        if (searchedMobile) runSearch(searchedMobile);
+        refreshLastSearch();
         return;
       }
 
@@ -233,7 +273,7 @@ export default function VolunteerDeskPage() {
             ...prev,
             [booking.bookingId]: msg,
           }));
-          if (searchedMobile) runSearch(searchedMobile);
+          refreshLastSearch();
         } else {
           toast.success("Payment QR generated & payment link sent via SMS.");
           setRetrievePaymentModal({
@@ -288,7 +328,7 @@ export default function VolunteerDeskPage() {
         }
 
         setActionModal(null);
-        if (searchedMobile) runSearch(searchedMobile);
+        refreshLastSearch();
       }
     } catch (err) {
       const msg =
@@ -375,53 +415,112 @@ export default function VolunteerDeskPage() {
           </div>
         )}
 
-        {/* Mobile Number Lookup Card */}
+        {/* Lookup Card: Mobile Number or Locker Number */}
         <section className="bg-white rounded-2xl shadow-soft border border-slate-200/90 p-4 sm:p-5">
-          <form onSubmit={handleSearchSubmit} className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="visitor-mobile"
-                className="text-sm font-bold text-slate-800"
-              >
-                Visitor Mobile Number
-              </label>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {mobileInput.length}/10 digits
-              </span>
-            </div>
+          <form onSubmit={handleSearchSubmit} className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Mobile Number Input */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="visitor-mobile"
+                    className="text-sm font-bold text-slate-800"
+                  >
+                    Mobile Number
+                  </label>
+                  <span className="text-xs text-slate-400 tabular-nums">
+                    {mobileInput.length}/10
+                  </span>
+                </div>
 
-            <div className="relative">
-              <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 pointer-events-none" />
-              <input
-                ref={inputRef}
-                id="visitor-mobile"
-                type="tel"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={10}
-                autoFocus
-                value={mobileInput}
-                onChange={(e) =>
-                  setMobileInput(e.target.value.replace(/\D/g, "").slice(0, 10))
-                }
-                placeholder="Enter mobile number (5+ digits)"
-                className="w-full h-12 py-3 pl-11 pr-11 rounded-xl border border-slate-300 bg-slate-50/60 text-slate-900 font-semibold tracking-wide tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:bg-white focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 transition"
-              />
-              {mobileInput && (
-                <button
-                  type="button"
-                  onClick={handleClear}
-                  aria-label="Clear mobile number"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              )}
+                <div className="relative">
+                  <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 pointer-events-none" />
+                  <input
+                    ref={mobileInputRef}
+                    id="visitor-mobile"
+                    type="tel"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    enterKeyHint="search"
+                    autoComplete="tel-national"
+                    maxLength={10}
+                    autoFocus
+                    value={mobileInput}
+                    onChange={(e) => {
+                      const digits = e.target.value
+                        .replace(/\D/g, "")
+                        .slice(0, 10);
+                      setMobileInput(digits);
+                      if (digits) setLockerInput("");
+                    }}
+                    placeholder="5+ digits mobile no."
+                    className="w-full h-12 py-3 pl-11 pr-11 rounded-xl border border-slate-300 bg-slate-50/60 text-slate-900 font-semibold tracking-wide tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:bg-white focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 transition"
+                  />
+                  {mobileInput && (
+                    <button
+                      type="button"
+                      onClick={handleClearMobile}
+                      aria-label="Clear mobile number"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Locker Number Input (queries locker_name internally) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="locker-number"
+                    className="text-sm font-bold text-slate-800"
+                  >
+                    Locker Number
+                  </label>
+                  <span className="text-xs text-slate-400">Active only</span>
+                </div>
+
+                <div className="relative">
+                  <Hash className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 pointer-events-none" />
+                  <input
+                    ref={lockerInputRef}
+                    id="locker-number"
+                    type="text"
+                    inputMode="text"
+                    enterKeyHint="search"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={20}
+                    value={lockerInput}
+                    onChange={(e) => {
+                      const cleaned = e.target.value
+                        .replace(/[^a-zA-Z0-9 _-]/g, "")
+                        .slice(0, 20);
+                      setLockerInput(cleaned);
+                      if (cleaned.trim()) setMobileInput("");
+                    }}
+                    placeholder="e.g. 144"
+                    className="w-full h-12 py-3 pl-11 pr-11 rounded-xl border border-slate-300 bg-slate-50/60 text-slate-900 font-semibold tracking-wide placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:bg-white focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 transition"
+                  />
+                  {lockerInput && (
+                    <button
+                      type="button"
+                      onClick={handleClearLocker}
+                      aria-label="Clear locker number"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <button
               type="submit"
-              disabled={loading || !mobileInput.trim()}
+              disabled={loading || (!mobileInput.trim() && !lockerInput.trim())}
               className="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 disabled:opacity-45 disabled:pointer-events-none text-white font-semibold text-base flex items-center justify-center gap-2 transition"
             >
               {loading ? (
@@ -465,11 +564,11 @@ export default function VolunteerDeskPage() {
               <Search className="h-6 w-6" />
             </div>
             <h2 className="text-base font-bold text-slate-800">
-              Search by visitor mobile number
+              Search by Mobile or Locker Number
             </h2>
             <p className="text-sm text-slate-500 mt-1 max-w-xs mx-auto">
-              Active bookings for that number will appear here with Retrieve,
-              Cash Payment, and Force Open options.
+              Enter a visitor&apos;s mobile number or locker number to view
+              active bookings and open lockers.
             </p>
           </div>
         )}
@@ -479,7 +578,7 @@ export default function VolunteerDeskPage() {
             <p className="text-sm font-semibold text-red-800">{searchError}</p>
             <button
               type="button"
-              onClick={() => runSearch(searchedMobile)}
+              onClick={refreshLastSearch}
               className="h-10 px-4 rounded-xl bg-white border border-red-200 text-red-700 font-semibold text-sm inline-flex items-center gap-1.5 hover:bg-red-100/50"
             >
               <RefreshCw className="h-4 w-4" />
@@ -496,7 +595,9 @@ export default function VolunteerDeskPage() {
             <p className="text-sm text-slate-500">
               No active locker bookings match{" "}
               <span className="font-semibold text-slate-700 tabular-nums">
-                {searchedMobile}
+                {lastQuery?.mode === "locker"
+                  ? `Locker ${lastQuery.value}`
+                  : lastQuery?.value}
               </span>
               .
             </p>
@@ -510,12 +611,14 @@ export default function VolunteerDeskPage() {
                 {bookings.length} Active{" "}
                 {bookings.length === 1 ? "Booking" : "Bookings"} for{" "}
                 <span className="tabular-nums text-slate-900">
-                  {searchedMobile}
+                  {lastQuery?.mode === "locker"
+                    ? `Locker ${lastQuery.value}`
+                    : lastQuery?.value}
                 </span>
               </p>
               <button
                 type="button"
-                onClick={() => runSearch(searchedMobile)}
+                onClick={refreshLastSearch}
                 className="h-9 px-3 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70 active:bg-slate-200 inline-flex items-center gap-1.5 transition"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -745,9 +848,7 @@ export default function VolunteerDeskPage() {
               [bId]: msg,
             }));
           }
-          if (searchedMobile) {
-            runSearch(searchedMobile);
-          }
+          refreshLastSearch();
         }}
       />
 
@@ -763,9 +864,7 @@ export default function VolunteerDeskPage() {
             }));
           }
           setPosQrBooking(null);
-          if (searchedMobile) {
-            runSearch(searchedMobile);
-          }
+          refreshLastSearch();
         }}
       />
     </div>
