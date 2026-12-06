@@ -27,10 +27,28 @@ const SIZE_ORDER: Record<string, number> = {
   XL: 4,
 };
 
-function isHardwareMetaLocker(size?: string | null, categoryName?: string | null): boolean {
+function isHardwareMetaLocker(
+  size?: string | null,
+  categoryName?: string | null,
+  lockerName?: string | null,
+  lockerNumber?: number | null
+): boolean {
   const s = (size || "").trim().toUpperCase();
   const c = (categoryName || "").trim().toLowerCase();
-  return s === "SC" || s === "MB" || c === "screen" || c === "mainboard";
+  const n = (lockerName || "").trim().toLowerCase();
+  return (
+    s === "SC" ||
+    s === "MB" ||
+    s === "SCREEN" ||
+    s === "MAINBOARD" ||
+    s === "OTHER" ||
+    c === "screen" ||
+    c === "mainboard" ||
+    c === "other" ||
+    n === "screen" ||
+    n === "mainboard" ||
+    (typeof lockerNumber === "number" && lockerNumber < 0)
+  );
 }
 
 function sortCategories(list: CategoryBreakdownItem[]): CategoryBreakdownItem[] {
@@ -154,11 +172,20 @@ export async function fetchSiteLockerSummary(): Promise<SiteLockerSummaryData> {
           (locker.size && metaBySize.get(locker.size.trim().toUpperCase())) ||
           null;
 
-        const sizeCode = meta?.size || (locker.size || "OTHER").trim();
-        const categoryName =
-          meta?.categoryName || (locker.size || "Other").trim();
+        const sizeCode = (meta?.size || locker.size || "").trim();
+        const categoryName = (meta?.categoryName || locker.size || "").trim();
 
-        if (isHardwareMetaLocker(sizeCode, categoryName)) continue;
+        if (
+          !sizeCode ||
+          isHardwareMetaLocker(
+            sizeCode,
+            categoryName,
+            locker.lockerName,
+            locker.lockerNumber
+          )
+        ) {
+          continue;
+        }
 
         const status = (locker.status || "").toUpperCase();
         const isOccupied = OCCUPIED_STATUSES.has(status);
