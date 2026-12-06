@@ -1,4 +1,5 @@
 import type {
+  ActiveBooking,
   BookingsSearchResponse,
   ConfirmPaymentResponse,
   ForceOpenResponse,
@@ -6,7 +7,8 @@ import type {
   ManualOverrideResponse,
   PollCollectionResponse,
 } from "@/types";
-import { apiRequest } from "./api";
+import type { PosQrPayload } from "@/utils/posQr";
+import { ApiError, apiRequest } from "./api";
 
 /**
  * Fetches active bookings matching a visitor's mobile number.
@@ -119,4 +121,174 @@ export async function manualOverrideRetrieve(params: {
       remark: params.remark,
     },
   });
+}
+
+interface UserDetailsSessionResponse {
+  sessionToken?: string | null;
+}
+
+interface UserCollectResponse {
+  requiresPayment: boolean;
+}
+
+/**
+ * Fetches the visitor's active user Bearer sessionToken via public getUserDetails
+ * using mobile number + passcode + terminalId (same flow as event-app Retrieve).
+ */
+export async function fetchUserSessionWithPasscode(params: {
+  phoneNumber: string;
+  passcode: string;
+  terminalId: string;
+}): Promise<string | null> {
+  const formattedPhone = params.phoneNumber.trim().replace(/^\+/, "");
+  const query = new URLSearchParams({
+    phoneNumber: formattedPhone,
+    passcode: params.passcode.trim(),
+    terminalId: params.terminalId,
+    filterParams: "sessionToken",
+  });
+
+  const res = await apiRequest<UserDetailsSessionResponse>({
+    method: "GET",
+    path: `/api/v1/bookings/getUserDetails?${query.toString()}`,
+    omitAdminToken: true,
+    skipUnauthorizedHandler: true,
+  });
+
+  return res?.sessionToken || null;
+}
+
+/**
+ * Initiates user collection (/api/v1/bookings/collect) with user Bearer token.
+ * - Unlocks immediately if no payment is due (`requiresPayment: false`).
+ * - Creates/updates PENDING COLLECTION_PAYMENT record when payment is required.
+ */
+async function initiateUserCollect(params: {
+  bookingId: string;
+  passcode: string;
+  userToken: string;
+}): Promise<UserCollectResponse> {
+  return apiRequest<UserCollectResponse>({
+    method: "POST",
+    path: "/api/v1/bookings/collect",
+    body: {
+      bookingId: params.bookingId,
+      passcode: params.passcode,
+      requestBy: "web",
+    },
+    bearerToken: params.userToken,
+    skipUnauthorizedHandler: true,
+  });
+}
+
+/**
+ * Calls POST /api/v1/bookings/payment/pos/confirm with user Bearer token.
+ * Marks the booking's PENDING payment SUCCESS as POS and triggers locker open.
+ */
+async function confirmUserPosPayment(params: {
+  transactionId: string;
+  bookingId: string;
+  lockerId: string;
+  amount: number;
+  userToken: string;
+}): Promise<void> {
+  await apiRequest({
+    method: "POST",
+    path: "/api/v1/bookings/payment/pos/confirm",
+    body: {
+      transactionId: params.transactionId,
+      bookingId: params.bookingId,
+      lockerId: params.lockerId,
+      amount: params.amount,
+    },
+    bearerToken: params.userToken,
+    skipUnauthorizedHandler: true,
+  });
+}
+
+/**
+ * Orchestrates POS QR payment confirmation + locker open reliably:
+ * 1. Uses visitor mobile + passcode -> getUserDetails -> user Bearer sessionToken.
+ * 2. Calls /api/v1/bookings/collect to ensure PENDING payment exists (or open if ₹0 due).
+ * 3. Calls /api/v1/bookings/payment/pos/confirm to mark POS payment SUCCESS & open locker.
+ * 4. If user sessionToken is unavailable (e.g. terminal-only booking without user session
+ *    or STORE_PAYMENT_PENDING), falls back cleanly to Admin confirm-payment + manual-override.
+ */
+export async function processPosQrAndOpenLocker(params: {
+  booking: ActiveBooking;
+  passcode: string;
+  qr: PosQrPayload;
+  prefetchedUserToken?: string | null;
+}): Promise<string> {
+  const { booking, passcode, qr, prefetchedUserToken } = params;
+  const applicableAmount = Number(booking.pendingBalance || 0);
+  const remark = `POS QR Payment | TXN_ID: ${qr.txnId} | BAND_ID: ${qr.bandId || "N/A"} | AMOUNT: ₹${qr.amount.toFixed(2)} | MOBILE: ${qr.mobileNo || "N/A"}`;
+
+  let userToken = prefetchedUserToken ?? null;
+  if (!userToken && booking.status !== "STORE_PAYMENT_PENDING") {
+    try {
+      userToken = await fetchUserSessionWithPasscode({
+        phoneNumber: booking.userPhone,
+        passcode,
+        terminalId: booking.terminalId,
+      });
+    } catch {
+      userToken = null;
+    }
+  }
+
+  if (userToken) {
+    try {
+      if (booking.status !== "STORE_PAYMENT_PENDING") {
+        const collectRes = await initiateUserCollect({
+          bookingId: booking.bookingId,
+          passcode,
+          userToken,
+        });
+
+        if (!collectRes.requiresPayment) {
+          return `Locker ${booking.lockerName} unlocked for retrieval!`;
+        }
+      }
+
+      await confirmUserPosPayment({
+        transactionId: qr.txnId,
+        bookingId: booking.bookingId,
+        lockerId: booking.lockerId,
+        amount: qr.amount,
+        userToken,
+      });
+
+      return `POS payment confirmed (TXN ${qr.txnId}) & Locker ${booking.lockerName} opened!`;
+    } catch (err) {
+      // Surface genuine POS validation / duplicate TXN errors instead of bypassing them.
+      if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
+        throw err;
+      }
+      // For 401/expired user session or missing session state, fall back to Admin APIs below.
+    }
+  }
+
+  if (applicableAmount > 0) {
+    const payRes = await confirmManualPayment({
+      bookingId: booking.bookingId,
+      remark,
+    });
+    if (payRes.success === false) {
+      throw new Error(payRes.message || "Failed to confirm POS payment");
+    }
+  }
+
+  const overrideRes = await manualOverrideRetrieve({
+    terminalId: booking.terminalId,
+    lockerId: booking.lockerId,
+    bookingId: booking.bookingId,
+    mobileNumber: booking.userPhone,
+    remark,
+  });
+
+  return (
+    overrideRes?.message ||
+    `POS QR verified (TXN ${qr.txnId}) & Locker ${booking.lockerName} opened!`
+  );
 }

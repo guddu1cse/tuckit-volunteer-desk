@@ -30,6 +30,8 @@ interface FetchOptions {
   path: string;
   body?: unknown;
   skipUnauthorizedHandler?: boolean;
+  bearerToken?: string;
+  omitAdminToken?: boolean;
 }
 
 export async function apiRequest<T>({
@@ -37,6 +39,8 @@ export async function apiRequest<T>({
   path,
   body,
   skipUnauthorizedHandler = false,
+  bearerToken,
+  omitAdminToken = false,
 }: FetchOptions): Promise<T> {
   const session = getStoredSession();
   const headers: Record<string, string> = {
@@ -44,7 +48,9 @@ export async function apiRequest<T>({
     Accept: "application/json",
   };
 
-  if (session?.sessionToken) {
+  if (bearerToken) {
+    headers["Authorization"] = `Bearer ${bearerToken}`;
+  } else if (!omitAdminToken && session?.sessionToken) {
     headers["Admin-Session-Token"] = session.sessionToken;
   }
 

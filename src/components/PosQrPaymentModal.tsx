@@ -25,8 +25,8 @@ import {
 import { toast } from "sonner";
 import { ApiError } from "@/services/api";
 import {
-  confirmManualPayment,
-  manualOverrideRetrieve,
+  fetchUserSessionWithPasscode,
+  processPosQrAndOpenLocker,
 } from "@/services/bookings";
 import type { ActiveBooking } from "@/types";
 import {
@@ -67,6 +67,7 @@ export default function PosQrPaymentModal({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastInvalidToastRef = useRef(0);
+  const userTokenPromiseRef = useRef<Promise<string | null> | null>(null);
 
   const stopCamera = useCallback(() => {
     if (rafRef.current !== null) {
@@ -200,6 +201,7 @@ export default function PosQrPaymentModal({
       setCameraStatus("idle");
       setShowManualInput(false);
       setManualQrText("");
+      userTokenPromiseRef.current = null;
       const timer = window.setTimeout(() => {
         passcodeInputRef.current?.focus();
       }, 60);
@@ -255,6 +257,13 @@ export default function PosQrPaymentModal({
     }
 
     setPasscodeError(null);
+    if (booking.status !== "STORE_PAYMENT_PENDING") {
+      userTokenPromiseRef.current = fetchUserSessionWithPasscode({
+        phoneNumber: booking.userPhone,
+        passcode: entered,
+        terminalId: booking.terminalId,
+      }).catch(() => null);
+    }
     setStep("scan");
   };
 
@@ -274,44 +283,20 @@ export default function PosQrPaymentModal({
     if (!parsedQr || !isQrAmountSufficient || submitting) return;
 
     setSubmitting(true);
-    const remark = `POS QR Payment | TXN_ID: ${parsedQr.txnId} | BAND_ID: ${parsedQr.bandId || "N/A"} | AMOUNT: ₹${parsedQr.amount.toFixed(2)} | MOBILE: ${parsedQr.mobileNo || "N/A"}`;
-
     try {
-      if (applicableAmount > 0) {
-        const payRes = await confirmManualPayment({
-          bookingId: booking.bookingId,
-          remark,
-        });
-        if (payRes.success === false) {
-          throw new Error(payRes.message || "Failed to confirm POS payment");
-        }
-      }
+      const prefetchedUserToken = userTokenPromiseRef.current
+        ? await userTokenPromiseRef.current
+        : null;
 
-      try {
-        const overrideRes = await manualOverrideRetrieve({
-          terminalId: booking.terminalId,
-          lockerId: booking.lockerId,
-          bookingId: booking.bookingId,
-          mobileNumber: booking.userPhone,
-          remark,
-        });
-        const msg =
-          overrideRes?.message ||
-          `POS QR verified (TXN ${parsedQr.txnId}) & Locker ${booking.lockerName} opened!`;
-        toast.success(msg);
-        onSuccess(msg);
-      } catch (overrideErr) {
-        const overrideMsg =
-          overrideErr instanceof ApiError
-            ? overrideErr.message
-            : "Manual override failed";
-        toast.error(
-          `POS payment confirmed, but retrieve override failed: ${overrideMsg}`,
-        );
-        onSuccess(
-          `POS payment recorded (TXN ${parsedQr.txnId}). Use Force Open if locker did not open.`,
-        );
-      }
+      const msg = await processPosQrAndOpenLocker({
+        booking,
+        passcode: passcode.trim(),
+        qr: parsedQr,
+        prefetchedUserToken,
+      });
+
+      toast.success(msg);
+      onSuccess(msg);
     } catch (err) {
       const msg =
         err instanceof ApiError
