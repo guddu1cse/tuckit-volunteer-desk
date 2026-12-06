@@ -12,6 +12,7 @@ import {
   PackageCheck,
   Phone,
   RefreshCw,
+  ScanLine,
   Search,
   User,
   X,
@@ -21,6 +22,7 @@ import tLogo from "@/assets/tuckit-t-logo.svg";
 import ActionPasscodeModal, {
   type VolunteerActionType,
 } from "@/components/ActionPasscodeModal";
+import PosQrPaymentModal from "@/components/PosQrPaymentModal";
 import RetrievePaymentModal from "@/components/RetrievePaymentModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/services/api";
@@ -82,6 +84,8 @@ export default function VolunteerDeskPage() {
     booking: ActiveBooking;
     paymentData: InitiateCollectionResponse;
   } | null>(null);
+
+  const [posQrBooking, setPosQrBooking] = useState<ActiveBooking | null>(null);
 
   const [recentActionMessages, setRecentActionMessages] = useState<
     Record<string, string>
@@ -667,23 +671,40 @@ export default function VolunteerDeskPage() {
                         <span>Retrieve Booking</span>
                       </button>
 
-                      {pendingBalance > 0 && (
+                      <div
+                        className={`grid gap-2.5 ${
+                          pendingBalance > 0
+                            ? "grid-cols-1 sm:grid-cols-2"
+                            : "grid-cols-1"
+                        }`}
+                      >
                         <button
                           type="button"
-                          onClick={() =>
-                            setActionModal({
-                              booking,
-                              type: "MARK_PAID_AND_OPEN",
-                            })
-                          }
-                          className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-sm sm:text-base shadow-sm flex items-center justify-center gap-2 transition"
+                          onClick={() => setPosQrBooking(booking)}
+                          className="w-full h-12 rounded-xl bg-violet-600 hover:bg-violet-700 active:bg-violet-800 text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 px-3 transition"
                         >
-                          <Banknote className="h-5 w-5" />
-                          <span>
-                            Mark Paid (Cash ₹{pendingBalance.toFixed(2)}) & Open
-                          </span>
+                          <ScanLine className="h-4 w-4 shrink-0" />
+                          <span>POS QR Payment</span>
                         </button>
-                      )}
+
+                        {pendingBalance > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActionModal({
+                                booking,
+                                type: "MARK_PAID_AND_OPEN",
+                              })
+                            }
+                            className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 px-3 transition"
+                          >
+                            <Banknote className="h-4 w-4 shrink-0" />
+                            <span>
+                              Cash Paid (₹{pendingBalance.toFixed(2)})
+                            </span>
+                          </button>
+                        )}
+                      </div>
 
                       <button
                         type="button"
@@ -724,6 +745,24 @@ export default function VolunteerDeskPage() {
               [bId]: msg,
             }));
           }
+          if (searchedMobile) {
+            runSearch(searchedMobile);
+          }
+        }}
+      />
+
+      <PosQrPaymentModal
+        booking={posQrBooking}
+        onClose={() => setPosQrBooking(null)}
+        onSuccess={(msg) => {
+          if (posQrBooking) {
+            const bId = posQrBooking.bookingId;
+            setRecentActionMessages((prev) => ({
+              ...prev,
+              [bId]: msg,
+            }));
+          }
+          setPosQrBooking(null);
           if (searchedMobile) {
             runSearch(searchedMobile);
           }
