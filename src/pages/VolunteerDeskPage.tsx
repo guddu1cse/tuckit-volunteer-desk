@@ -645,7 +645,9 @@ export default function VolunteerDeskPage() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="inline-flex items-center gap-1.5 text-lg font-extrabold text-slate-900">
-                            Locker {booking.lockerName}
+                            {/^locker\b/i.test(booking.lockerName || "")
+                              ? booking.lockerName
+                              : `Locker ${booking.lockerName}`}
                           </span>
                           {booking.lockNo !== null &&
                             booking.lockNo !== undefined && (

@@ -10,10 +10,37 @@ import type {
 import type { PosQrPayload } from "@/utils/posQr";
 import { ApiError, apiRequest } from "./api";
 
-const INTERNAL_SITE_CODE = "EOE2026";
+const INTERNAL_SITE_CODE = "EE2026";
 
 function sanitizeLockerNumberForQuery(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9 _-]/g, "");
+}
+
+function buildLockerNameCandidates(raw: string): string[] {
+  const safe = sanitizeLockerNumberForQuery(raw);
+  if (!safe) return [];
+
+  const stripped = safe.replace(/^locker[\s#-]*/i, "").trim();
+  const candidates = new Set<string>([safe.toLowerCase()]);
+
+  if (stripped) {
+    const variants = new Set<string>([stripped]);
+    if (/^\d+$/.test(stripped)) {
+      variants.add(String(Number(stripped)));
+      if (stripped.length < 2) {
+        variants.add(stripped.padStart(2, "0"));
+      }
+    }
+
+    for (const v of variants) {
+      candidates.add(v.toLowerCase());
+      candidates.add(`locker ${v}`.toLowerCase());
+      candidates.add(`locker-${v}`.toLowerCase());
+      candidates.add(`locker#${v}`.toLowerCase());
+    }
+  }
+
+  return Array.from(candidates);
 }
 
 /**
@@ -24,8 +51,8 @@ function sanitizeLockerNumberForQuery(raw: string): string {
 export async function searchActiveBookingByLockerNumber(
   lockerNumber: string,
 ): Promise<BookingsSearchResponse> {
-  const safeLockerName = sanitizeLockerNumberForQuery(lockerNumber);
-  if (!safeLockerName) {
+  const candidates = buildLockerNameCandidates(lockerNumber);
+  if (candidates.length === 0) {
     return {
       totalActiveBookings: 0,
       bookings: [],
@@ -36,6 +63,8 @@ export async function searchActiveBookingByLockerNumber(
     };
   }
 
+  const candidateListSql = candidates.map((c) => `'${c}'`).join(", ");
+
   const sql = `
     SELECT u.phone_number, b.id AS booking_id
     FROM bookings b
@@ -44,8 +73,8 @@ export async function searchActiveBookingByLockerNumber(
     INNER JOIN terminals t ON l.terminal_id = t.id
     INNER JOIN sites s ON t.site_id = s.id
     WHERE b.status NOT IN ('CANCELLED', 'COMPLETED', 'EXPIRED', 'PENDING_COMPLETION')
-      AND LOWER(TRIM(l.locker_name)) = LOWER('${safeLockerName}')
-      AND UPPER(TRIM(s.site_code)) = '${INTERNAL_SITE_CODE}'
+      AND LOWER(TRIM(l.locker_name)) IN (${candidateListSql})
+      AND UPPER(TRIM(COALESCE(s.site_code, ''))) = '${INTERNAL_SITE_CODE}'
     ORDER BY b.created_at DESC
     LIMIT 1
   `.trim();
@@ -94,11 +123,12 @@ export async function searchActiveBookingByLockerNumber(
     };
   }
 
+  const candidateSet = new Set(candidates);
   const searchRes = await searchActiveBookingsByMobile(phoneNumber);
   const matched = (searchRes.bookings || []).filter((b) =>
     bookingId
       ? b.bookingId === bookingId
-      : (b.lockerName ?? "").trim().toLowerCase() === safeLockerName.toLowerCase(),
+      : candidateSet.has((b.lockerName ?? "").trim().toLowerCase()),
   );
 
   return {
