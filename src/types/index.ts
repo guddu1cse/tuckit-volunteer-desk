@@ -116,3 +116,103 @@ export interface ManualOverrideResponse {
   status: string;
   message: string;
 }
+
+export interface SiteSizeSummary {
+  categoryId: string;
+  size: string;
+  categoryName: string;
+  colorCode?: string;
+  totalCount: number;
+  availableCount: number;
+}
+
+export interface SiteTerminalSummary {
+  terminalId: string;
+  terminalCode: string;
+  terminalType: string;
+  totalLockers: number;
+  availableLockers: number;
+  sizes: SiteSizeSummary[];
+}
+
+export interface SiteTerminalsResponse {
+  siteId: string;
+  siteName: string;
+  siteCode: string;
+  totalConfiguredLockers: number;
+  totalAvailableLockers: number;
+  terminals: SiteTerminalSummary[];
+}
+
+export interface AdminLockerDetail {
+  lockerId: string;
+  lockerName: string;
+  lockerNumber: number | null;
+  categoryId: string | null;
+  size: string | null;
+  status: string;
+  statusDescription?: string;
+}
+
+export interface AdminTerminalLockersResponse {
+  terminalId: string;
+  terminalCode: string;
+  terminalType?: string;
+  siteName?: string;
+  lockers: AdminLockerDetail[];
+}
+
+export interface CategoryBreakdownItem {
+  key: string;
+  size: string;
+  categoryName: string;
+  colorCode?: string;
+  total: number;
+  occupied: number;
+  available: number;
+  other: number;
+}
+
+export interface TerminalBreakdownItem {
+  terminalId: string;
+  terminalCode: string;
+  counterKey: string;
+  total: number;
+  occupied: number;
+  available: number;
+  other: number;
+  categories: CategoryBreakdownItem[];
+}
+
+export interface CounterBreakdownItem {
+  counterKey: string;
+  label: string;
+  total: number;
+  occupied: number;
+  available: number;
+  other: number;
+  categories: CategoryBreakdownItem[];
+  terminals: TerminalBreakdownItem[];
+}
+
+export interface OccupiedLockerItem {
+  lockerId: string;
+  lockerName: string;
+  lockerNumber: number | null;
+  terminalId: string;
+  terminalCode: string;
+  counterKey: string;
+  size: string;
+  categoryName: string;
+  status: string;
+}
+
+export interface SiteLockerSummaryData {
+  total: number;
+  occupied: number;
+  available: number;
+  other: number;
+  counters: CounterBreakdownItem[];
+  occupiedLockers: OccupiedLockerItem[];
+  fetchedAt: number;
+}

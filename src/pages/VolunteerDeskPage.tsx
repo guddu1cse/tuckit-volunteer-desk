@@ -6,6 +6,7 @@ import {
   Clock,
   Hash,
   IndianRupee,
+  LayoutGrid,
   Loader2,
   LockOpen,
   LogOut,
@@ -23,6 +24,7 @@ import tLogo from "@/assets/tuckit-t-logo.svg";
 import ActionPasscodeModal, {
   type VolunteerActionType,
 } from "@/components/ActionPasscodeModal";
+import LockerSummaryView from "@/components/LockerSummaryView";
 import PosQrPaymentModal from "@/components/PosQrPaymentModal";
 import RetrievePaymentModal from "@/components/RetrievePaymentModal";
 import { useAuth } from "@/context/AuthContext";
@@ -68,6 +70,7 @@ function getStatusBadge(booking: ActiveBooking) {
 export default function VolunteerDeskPage() {
   const { session, logout, hasPermission } = useAuth();
 
+  const [activeView, setActiveView] = useState<"desk" | "summary">("desk");
   const [mobileInput, setMobileInput] = useState("");
   const [lockerInput, setLockerInput] = useState("");
   const [lastQuery, setLastQuery] = useState<{
@@ -99,6 +102,7 @@ export default function VolunteerDeskPage() {
 
   const requestCounterRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
+  const skipNextDebounceRef = useRef(false);
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const lockerInputRef = useRef<HTMLInputElement>(null);
 
@@ -161,6 +165,11 @@ export default function VolunteerDeskPage() {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
+    }
+
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false;
+      return;
     }
 
     const trimmedLocker = lockerInput.trim();
@@ -343,6 +352,18 @@ export default function VolunteerDeskPage() {
     }
   };
 
+  const handleSelectOccupiedLocker = (lockerName: string) => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    skipNextDebounceRef.current = true;
+    setMobileInput("");
+    setLockerInput(lockerName);
+    setActiveView("desk");
+    void runSearch("locker", lockerName);
+  };
+
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
@@ -384,24 +405,52 @@ export default function VolunteerDeskPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-600 active:bg-red-100 text-slate-700 font-semibold text-sm inline-flex items-center gap-1.5 shrink-0 transition disabled:opacity-50"
-          >
-            {loggingOut ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <LogOut className="h-4 w-4" />
-            )}
-            <span>Logout</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setActiveView((prev) =>
+                  prev === "summary" ? "desk" : "summary",
+                )
+              }
+              aria-pressed={activeView === "summary"}
+              className={`h-10 px-2.5 sm:px-3.5 rounded-xl border font-semibold text-sm inline-flex items-center gap-1.5 shrink-0 transition ${
+                activeView === "summary"
+                  ? "bg-orange-500 border-orange-500 text-white shadow-sm"
+                  : "border-slate-200 bg-white hover:bg-orange-50 hover:border-orange-200 hover:text-orange-700 text-slate-700"
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">Summary</span>
+              <span className="hidden sm:inline">Locker Summary</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="h-10 px-3 sm:px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-600 active:bg-red-100 text-slate-700 font-semibold text-sm inline-flex items-center gap-1.5 shrink-0 transition disabled:opacity-50"
+            >
+              {loggingOut ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              <span>Logout</span>
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-5 pb-10 space-y-5 safe-bottom">
+        {activeView === "summary" ? (
+          <LockerSummaryView
+            onBackToDesk={() => setActiveView("desk")}
+            onSelectOccupiedLocker={handleSelectOccupiedLocker}
+          />
+        ) : (
+          <>
         {missingPermissions.length > 0 && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3 text-amber-900">
             <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
@@ -827,6 +876,8 @@ export default function VolunteerDeskPage() {
               })}
             </div>
           </section>
+        )}
+          </>
         )}
       </main>
 
